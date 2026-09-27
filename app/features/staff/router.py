@@ -37,7 +37,7 @@ def duplicate_phone(db: Session, phone_number: str | None, company_id: UUID, exc
 
 def serialize(item: Staff) -> dict:
     return {key: getattr(item, key) for key in (
-        "id", "company_id", "first_name", "last_name", "employment_date", "designation", "phone_number", "residence", "permit_number",
+        "id", "company_id", "first_name", "last_name", "employment_date", "designation", "phone_number", "nin", "residence", "permit_number",
         "permit_expiry_date", "date_of_birth", "gender", "attachment_name", "attachment_data", "status", "created_at", "updated_at",
     )}
 
