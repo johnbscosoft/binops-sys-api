@@ -216,6 +216,19 @@ def apply_customer_values(
     plan: SubscriptionPlan | None,
     property_record: Property | None,
 ) -> None:
+    route = None
+    if payload.collection_route_id:
+        route = (
+            db.query(CollectionRoute)
+            .filter(
+                CollectionRoute.id == payload.collection_route_id,
+                CollectionRoute.company_id == customer.company_id,
+            )
+            .first()
+        )
+        if not route:
+            raise HTTPException(status_code=422, detail="Select a valid collection route")
+
     customer.name = payload.name.strip()
     customer.phone_no = (payload.phone_no.strip() or None) if payload.phone_no else None
     customer.email = (payload.email.strip().lower() or None) if payload.email else None
@@ -248,6 +261,7 @@ def apply_customer_values(
     customer.agreed_price = payload.agreed_price if not property_record or property_record.billing_mode == "TENANT" else None
     customer.client_category_id = category.id
     customer.subscription_plan_id = plan.id if plan else None
+    customer.collection_route_id = route.id if route else None
     customer.service_arrangement = None
     customer.room_pricing_mode = None
     customer.caretaker_name = None

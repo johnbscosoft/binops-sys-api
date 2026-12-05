@@ -39,6 +39,7 @@ class CreateCustomer(BaseModel):
     occupancy_start_date: date | None = None
     client_category_id: UUID
     subscription_plan_id: UUID | None = None
+    collection_route_id: UUID | None = None
     service_arrangement: Literal["LANDLORD", "DIRECT_TENANT"] | None = None
     room_pricing_mode: Literal["SHARED", "PER_ROOM"] | None = None
     caretaker_name: str | None = Field(default=None, max_length=160)
