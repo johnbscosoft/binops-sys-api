@@ -25,6 +25,9 @@ def list_jobs(user:Current,db:Db):return success_response([serial(x,db) for x in
 def generate(p:Payload,user:Admin,db:Db):
  s=db.query(CollectionSchedule).filter_by(id=p.schedule_id,company_id=user.company_id).first()
  if not s:raise HTTPException(422,'Select a valid schedule')
+ if s.status=='Template':raise HTTPException(422,'Select an active schedule, not a template')
+ if p.job_date<s.start_date or (s.end_date and p.job_date>s.end_date):raise HTTPException(422,'Job date is outside the schedule date range')
+ if p.job_date.strftime('%A') not in s.collection_days.split(','):raise HTTPException(422,'Job date is not one of the selected collection days')
  if db.query(DailyJob).filter_by(company_id=user.company_id,schedule_id=s.id,job_date=p.job_date).first():raise HTTPException(409,'A job already exists for this schedule and date')
  x=DailyJob(company_id=user.company_id,job_code=f'JOB-{p.job_date:%Y%m%d}-{db.query(DailyJob).filter_by(company_id=user.company_id).count()+1:03d}',schedule_id=s.id,area_id=s.area_id,route_id=s.route_id,job_date=p.job_date,vehicle_id=s.vehicle_id,driver_id=s.driver_id);db.add(x);db.flush()
  for index,c in enumerate(db.query(Customer).filter_by(company_id=user.company_id,collection_route_id=s.route_id,status='Active').order_by(Customer.id).all(),1):db.add(TodaysPickup(daily_job_id=x.id,customer_id=c.id,stop_order=index))
@@ -38,12 +41,17 @@ def list_todays_pickups(job_id:UUID,user:Current,db:Db):
  return success_response([{'id':pickup.id,'pickup_order':pickup.stop_order,'status':pickup.status,'notes':pickup.notes,'bags_issued':pickup.bags_issued,'configured_bags':customer.number_of_bags,'subscription_plan':f'{customer.subscription_plan.duration} — {customer.subscription_plan.pickup_frequency}' if customer.subscription_plan else None,'customer_id':customer.id,'customer_name':customer.name,'customer_code':f'CUST-{customer.id:04d}','phone_number':customer.phone_no,'location':customer.location,'latitude':customer.latitude,'longitude':customer.longitude,'route_id':job.route_id,'area_code':area.area_code,'area_name':area.name,'route_code':route.route_code,'route_name':route.name} for pickup,customer,_,area,route in pickups])
 
 @router.get('/pickups/today')
-def list_all_todays_pickups(user:Current,db:Db,job_date:date|None=None,route_id:UUID|None=None):
- target=job_date or datetime.now(ZoneInfo("Africa/Kampala")).date()
- query=db.query(TodaysPickup,Customer,DailyJob,CollectionArea,CollectionRoute).join(DailyJob,DailyJob.id==TodaysPickup.daily_job_id).join(Customer,Customer.id==TodaysPickup.customer_id).join(CollectionArea,CollectionArea.id==DailyJob.area_id).join(CollectionRoute,CollectionRoute.id==DailyJob.route_id).filter(DailyJob.company_id==user.company_id,DailyJob.job_date==target)
+def list_all_todays_pickups(user:Current,db:Db,job_date:date|None=None,date_from:date|None=None,date_to:date|None=None,route_id:UUID|None=None):
+ if date_from and date_to and date_to<date_from: raise HTTPException(422,'End date must be on or after the start date')
+ query=db.query(TodaysPickup,Customer,DailyJob,CollectionArea,CollectionRoute).join(DailyJob,DailyJob.id==TodaysPickup.daily_job_id).join(Customer,Customer.id==TodaysPickup.customer_id).join(CollectionArea,CollectionArea.id==DailyJob.area_id).join(CollectionRoute,CollectionRoute.id==DailyJob.route_id).filter(DailyJob.company_id==user.company_id)
+ if job_date: query=query.filter(DailyJob.job_date==job_date)
+ elif date_from or date_to:
+  if date_from: query=query.filter(DailyJob.job_date>=date_from)
+  if date_to: query=query.filter(DailyJob.job_date<=date_to)
+ else: query=query.filter(DailyJob.job_date==datetime.now(ZoneInfo("Africa/Kampala")).date())
  if route_id: query=query.filter(DailyJob.route_id==route_id)
  rows=query.order_by(DailyJob.job_code,TodaysPickup.stop_order).all()
- return success_response([{'id':p.id,'job_code':j.job_code,'pickup_order':p.stop_order,'status':p.status,'bags_issued':p.bags_issued,'configured_bags':c.number_of_bags,'subscription_plan':f'{c.subscription_plan.duration} — {c.subscription_plan.pickup_frequency}' if c.subscription_plan else None,'customer_name':c.name,'customer_code':f'CUST-{c.id:04d}','phone_number':c.phone_no,'location':c.location,'latitude':c.latitude,'longitude':c.longitude,'route_id':j.route_id,'area_code':area.area_code,'area_name':area.name,'route_code':route.route_code,'route_name':route.name} for p,c,j,area,route in rows])
+ return success_response([{'id':p.id,'job_code':j.job_code,'job_date':j.job_date,'pickup_order':p.stop_order,'status':p.status,'bags_issued':p.bags_issued,'configured_bags':c.number_of_bags,'subscription_plan':f'{c.subscription_plan.duration} — {c.subscription_plan.pickup_frequency}' if c.subscription_plan else None,'customer_name':c.name,'customer_code':f'CUST-{c.id:04d}','phone_number':c.phone_no,'location':c.location,'latitude':c.latitude,'longitude':c.longitude,'route_id':j.route_id,'area_code':area.area_code,'area_name':area.name,'route_code':route.route_code,'route_name':route.name} for p,c,j,area,route in rows])
 
 @router.put('/todays-pickups/{pickup_id}')
 def update_pickup(pickup_id:UUID,payload:PickupUpdate,user:Current,db:Db):
