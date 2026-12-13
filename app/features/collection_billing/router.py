@@ -8,11 +8,14 @@ from app.api.responses import success_response
 from app.database import get_db
 from app.features.collection_billing.models import CollectionBillingRecord
 from app.features.users.model import User
-from app.features.users.router import get_current_user
+from app.features.users.router import require_any_permission
 
 router = APIRouter(prefix="/collection-billing", tags=["collection billing"])
 Db = Annotated[Session, Depends(get_db)]
-Current = Annotated[User, Depends(get_current_user)]
+BillingView = Annotated[
+    User,
+    Depends(require_any_permission("invoice.view", "payment.view")),
+]
 
 
 def serialize(record: CollectionBillingRecord) -> dict:
@@ -41,7 +44,7 @@ def serialize(record: CollectionBillingRecord) -> dict:
 
 @router.get("")
 def list_collection_billing_records(
-    user: Current,
+    user: BillingView,
     db: Db,
     billing_month: str | None = None,
     billing_status: str | None = None,

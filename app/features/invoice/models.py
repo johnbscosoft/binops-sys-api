@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.database import Base
@@ -80,3 +80,28 @@ class InvoiceLine(Base):
     unit_price = Column(Numeric(14, 2), nullable=False)
     amount = Column(Numeric(14, 2), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InvoicePayment(Base):
+    __tablename__ = "invoice_payments"
+    __table_args__ = (
+        UniqueConstraint("transaction_reference", name="uq_invoice_payments_transaction_reference"),
+        CheckConstraint("payment_method IN ('CASH', 'MOBILE_MONEY')", name="ck_invoice_payments_method"),
+        CheckConstraint("amount_received >= 0 AND amount_applied >= 0 AND change_given >= 0", name="ck_invoice_payments_amounts"),
+        CheckConstraint("(payment_method = 'CASH' AND mobile_money_provider IS NULL AND transaction_reference IS NULL) OR (payment_method = 'MOBILE_MONEY' AND mobile_money_provider IN ('MTN', 'AIRTEL') AND transaction_reference IS NOT NULL)", name="ck_invoice_payments_method_details"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    invoice_id = Column(UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False, index=True)
+    customer_id = Column(Integer, ForeignKey("customer.id"), nullable=False, index=True)
+    payment_method = Column(String(20), nullable=False)
+    mobile_money_provider = Column(String(20), nullable=True)
+    transaction_reference = Column(String(100), nullable=True)
+    cash_denominations = Column(JSON, nullable=False, default=dict)
+    amount_received = Column(Numeric(14, 2), nullable=False)
+    amount_applied = Column(Numeric(14, 2), nullable=False)
+    change_given = Column(Numeric(14, 2), nullable=False, default=0)
+    currency = Column(String(3), nullable=False, default="UGX")
+    received_by = Column(String(255), nullable=True)
+    received_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

@@ -10,14 +10,20 @@ from app.api.responses import success_response
 from app.database import get_db
 from app.features.customer.models import Customer
 from app.features.collection_billing.models import CollectionBillingRecord
-from app.features.invoice.models import Invoice, InvoiceLine, InvoiceNumberSequence, InvoiceSettings
+from app.features.invoice.models import Invoice, InvoiceLine, InvoiceNumberSequence, InvoicePayment, InvoiceSettings
 from app.features.invoice.schema import InvoiceCreate, InvoiceGenerationRequest, InvoiceLineInput, InvoiceSettingsUpdate, InvoiceUpdate
 from app.features.users.model import User
-from app.features.users.router import get_current_user
+from app.features.users.router import require_any_permission, require_permission
 
 router = APIRouter(tags=["invoices"])
 Db = Annotated[Session, Depends(get_db)]
-Current = Annotated[User, Depends(get_current_user)]
+InvoiceView = Annotated[User, Depends(require_permission("invoice.view"))]
+InvoiceCreateUser = Annotated[User, Depends(require_permission("invoice.create"))]
+InvoiceEditUser = Annotated[User, Depends(require_permission("invoice.edit"))]
+FinanceSettings = Annotated[
+    User,
+    Depends(require_any_permission("invoice.edit", "settings.manage")),
+]
 MONEY = Decimal("0.01")
 
 
@@ -41,7 +47,10 @@ def invoice_lines(db: Session, invoice_id: UUID) -> list[InvoiceLine]:
 
 def serialize_invoice(invoice: Invoice, db: Session) -> dict:
     lines = invoice_lines(db, invoice.id)
-    return {"id": invoice.id, "invoice_number": invoice.invoice_number, "customer_id": invoice.customer_id, "customer": invoice.customer_name, "customer_code": invoice.customer_code, "customer_email": invoice.customer_email, "customer_location": invoice.billing_address, "issue_date": invoice.issue_date, "due_date": invoice.due_date, "status": invoice.status, "currency": invoice.currency, "vat_enabled": invoice.vat_enabled, "vat_rate": invoice.vat_rate, "prices_include_vat": invoice.prices_include_vat, "subtotal": invoice.subtotal, "tax_amount": invoice.tax_amount, "total_amount": invoice.total_amount, "payment_instructions": invoice.payment_instructions, "terms_and_conditions": invoice.terms_and_conditions, "notes": invoice.notes, "lines": [{"id": line.id, "description": line.description, "quantity": line.quantity, "unit_price": line.unit_price, "amount": line.amount} for line in lines], "created_at": invoice.created_at, "updated_at": invoice.updated_at}
+    payments = db.query(InvoicePayment).filter_by(invoice_id=invoice.id).order_by(InvoicePayment.received_at).all()
+    amount_paid = sum((Decimal(payment.amount_applied) for payment in payments), Decimal("0"))
+    balance_due = max(Decimal(invoice.total_amount) - amount_paid, Decimal("0"))
+    return {"id": invoice.id, "invoice_number": invoice.invoice_number, "customer_id": invoice.customer_id, "customer": invoice.customer_name, "customer_code": invoice.customer_code, "customer_email": invoice.customer_email, "customer_location": invoice.billing_address, "issue_date": invoice.issue_date, "due_date": invoice.due_date, "status": invoice.status, "currency": invoice.currency, "vat_enabled": invoice.vat_enabled, "vat_rate": invoice.vat_rate, "prices_include_vat": invoice.prices_include_vat, "subtotal": invoice.subtotal, "tax_amount": invoice.tax_amount, "total_amount": invoice.total_amount, "amount_paid": amount_paid, "balance_due": balance_due, "payment_instructions": invoice.payment_instructions, "terms_and_conditions": invoice.terms_and_conditions, "notes": invoice.notes, "lines": [{"id": line.id, "description": line.description, "quantity": line.quantity, "unit_price": line.unit_price, "amount": line.amount} for line in lines], "payments": [{"id": payment.id, "payment_method": payment.payment_method, "mobile_money_provider": payment.mobile_money_provider, "transaction_reference": payment.transaction_reference, "amount_received": payment.amount_received, "amount_applied": payment.amount_applied, "change_given": payment.change_given, "currency": payment.currency, "received_at": payment.received_at} for payment in payments], "created_at": invoice.created_at, "updated_at": invoice.updated_at}
 
 
 def next_invoice_number(db: Session, company_id, issue_date: date, prefix: str) -> str:
@@ -83,14 +92,14 @@ def find_invoice(db: Session, invoice_id: UUID, company_id) -> Invoice:
 
 
 @router.get("/invoice-settings")
-def get_invoice_settings(user: Current, db: Db):
+def get_invoice_settings(user: InvoiceView, db: Db):
     settings = settings_for_company(db, user.company_id)
     db.commit(); db.refresh(settings)
     return success_response(serialize_settings(settings))
 
 
 @router.patch("/invoice-settings")
-def update_invoice_settings(payload: InvoiceSettingsUpdate, user: Current, db: Db):
+def update_invoice_settings(payload: InvoiceSettingsUpdate, user: FinanceSettings, db: Db):
     settings = settings_for_company(db, user.company_id)
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(settings, key, value)
@@ -99,14 +108,14 @@ def update_invoice_settings(payload: InvoiceSettingsUpdate, user: Current, db: D
 
 
 @router.get("/invoices")
-def list_invoices(user: Current, db: Db, status: str | None = None):
+def list_invoices(user: InvoiceView, db: Db, status: str | None = None):
     query = db.query(Invoice).filter_by(company_id=user.company_id)
     if status: query = query.filter(Invoice.status == status)
     return success_response([serialize_invoice(invoice, db) for invoice in query.order_by(Invoice.issue_date.desc(), Invoice.created_at.desc()).all()])
 
 
 @router.post("/invoices", status_code=201)
-def create_invoice(payload: InvoiceCreate, user: Current, db: Db):
+def create_invoice(payload: InvoiceCreate, user: InvoiceCreateUser, db: Db):
     customer = db.query(Customer).filter_by(id=payload.customer_id, company_id=user.company_id).first()
     if not customer: raise HTTPException(422, "Select a valid customer")
     settings = settings_for_company(db, user.company_id)
@@ -116,7 +125,7 @@ def create_invoice(payload: InvoiceCreate, user: Current, db: Db):
 
 
 @router.post("/invoices/generate-drafts")
-def generate_draft_invoices(payload: InvoiceGenerationRequest, user: Current, db: Db):
+def generate_draft_invoices(payload: InvoiceGenerationRequest, user: InvoiceCreateUser, db: Db):
     query = db.query(CollectionBillingRecord).filter_by(company_id=user.company_id, billing_month=payload.billing_month, billing_status="Unbilled", invoice_id=None)
     if payload.customer_id is not None:
         query = query.filter(CollectionBillingRecord.customer_id == payload.customer_id)
@@ -150,12 +159,12 @@ def generate_draft_invoices(payload: InvoiceGenerationRequest, user: Current, db
 
 
 @router.get("/invoices/{invoice_id}")
-def get_invoice(invoice_id: UUID, user: Current, db: Db):
+def get_invoice(invoice_id: UUID, user: InvoiceView, db: Db):
     return success_response(serialize_invoice(find_invoice(db, invoice_id, user.company_id), db))
 
 
 @router.put("/invoices/{invoice_id}")
-def update_invoice(invoice_id: UUID, payload: InvoiceUpdate, user: Current, db: Db):
+def update_invoice(invoice_id: UUID, payload: InvoiceUpdate, user: InvoiceEditUser, db: Db):
     invoice = find_invoice(db, invoice_id, user.company_id)
     if invoice.status not in ("Draft", "Issued"):
         raise HTTPException(409, "Only draft or issued invoices can be updated")
@@ -171,7 +180,7 @@ def update_invoice(invoice_id: UUID, payload: InvoiceUpdate, user: Current, db: 
 
 
 @router.delete("/invoices/{invoice_id}")
-def delete_invoice(invoice_id: UUID, user: Current, db: Db):
+def delete_invoice(invoice_id: UUID, user: InvoiceEditUser, db: Db):
     invoice = find_invoice(db, invoice_id, user.company_id)
     if invoice.status != "Draft": raise HTTPException(409, "Only draft invoices can be deleted")
     db.delete(invoice); db.commit()

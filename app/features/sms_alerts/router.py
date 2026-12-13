@@ -7,11 +7,10 @@ from app.api.responses import success_response
 from app.features.sms_alerts.schema import BulkSmsPayload, SingleSmsPayload
 from app.features.sms_alerts.service import pahappa_request, send_with_pahappa, validate_phone_numbers
 from app.features.users.model import User
-from app.features.users.router import require_superuser
+from app.features.users.router import require_company_permission
 
 router = APIRouter(prefix="/sms-alerts", tags=["SMS alerts"])
-SmsOperator = Annotated[User, Depends(require_superuser)]
-
+SmsOperator = Annotated[User, Depends(require_company_permission("notification.send"))]
 
 @router.get("/balance")
 def get_sms_balance(_user: SmsOperator):
@@ -28,12 +27,14 @@ def get_sms_balance(_user: SmsOperator):
 
 
 @router.post("/send")
-def send_single_sms(payload: SingleSmsPayload, _user: SmsOperator):
+def send_single_sms(payload: SingleSmsPayload, user: SmsOperator):
     recipients = validate_phone_numbers([payload.phone_number])
-    return success_response(send_with_pahappa(recipients, payload.message.strip()), message="SMS submitted to Pahappa")
+    result = send_with_pahappa(recipients, payload.message.strip(), company_id=user.company_id)
+    return success_response(result, message="SMS submitted to Pahappa")
 
 
 @router.post("/send-bulk")
-def send_bulk_sms(payload: BulkSmsPayload, _user: SmsOperator):
+def send_bulk_sms(payload: BulkSmsPayload, user: SmsOperator):
     recipients = validate_phone_numbers(payload.phone_numbers)
-    return success_response(send_with_pahappa(recipients, payload.message.strip()), message=f"{len(recipients)} SMS messages submitted to Pahappa")
+    result = send_with_pahappa(recipients, payload.message.strip(), company_id=user.company_id)
+    return success_response(result, message=f"{len(recipients)} SMS messages submitted to Pahappa")

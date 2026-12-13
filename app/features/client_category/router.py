@@ -12,12 +12,18 @@ from app.features.client_category.schema import ClientCategoryCreate, ClientCate
 from app.features.client_category.service import seed_default_client_categories
 from app.features.customer.models import Customer
 from app.features.users.model import User
-from app.features.users.router import get_current_user, require_superuser
+from app.features.users.router import require_any_company_permission, require_any_permission
 
 router = APIRouter(prefix="/client-categories", tags=["client categories"])
 DbSession = Annotated[Session, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(get_current_user)]
-Superuser = Annotated[User, Depends(require_superuser)]
+CurrentUser = Annotated[
+    User,
+    Depends(require_any_permission("customer.view", "customer.create", "customer.edit")),
+]
+Superuser = Annotated[
+    User,
+    Depends(require_any_company_permission("customer.create", "customer.edit")),
+]
 
 def find_category_or_404(
     db: Session,

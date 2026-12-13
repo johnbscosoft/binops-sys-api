@@ -1,7 +1,10 @@
+import re
 from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+from pydantic_core import PydanticCustomError
 
 
 class RoleCreate(BaseModel):
@@ -20,10 +23,8 @@ class RoleRead(BaseModel):
 
 # Request schema for creating a user. The password should be hashed before
 # saving it to User.hashed_password.
-class UserCreate(BaseModel):
-    company_code: str = Field(min_length=7, max_length=7)
+class UserCreateFields(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8)
     username: str | None = Field(default=None, max_length=80)
     first_name: str | None = Field(default=None, max_length=120)
     last_name: str | None = Field(default=None, max_length=120)
@@ -31,8 +32,16 @@ class UserCreate(BaseModel):
     avatar_url: str | None = None
 
 
-class UserAdminCreate(UserCreate):
+class UserCreate(UserCreateFields):
+    company_code: str = Field(min_length=7, max_length=7)
+    password: str = Field(min_length=8)
+
+
+class UserAdminCreate(UserCreateFields):
     company_code: str | None = Field(default=None, min_length=7, max_length=7)
+    staff_id: UUID | None = None
+    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    phone_number: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
     is_active: bool = True
     is_verified: bool = False
     is_superuser: bool = False
@@ -75,17 +84,15 @@ class UserRead(BaseModel):
     roles: list[RoleRead] = []
 
 
-class LoginRequest(BaseModel):
-    username: str | None = Field(default=None, max_length=80)
-    email: EmailStr | None = None
-    password: str
+LoginType = Literal["web", "mobile"]
+DeviceType = Literal["android", "ios"]
 
-    @model_validator(mode="after")
-    def validate_identifier(self):
-        self.username = self.username.strip() if self.username else None
-        if bool(self.username) == bool(self.email):
-            raise ValueError("Provide either a username or an email address")
-        return self
+
+class LoginRequest(BaseModel):
+    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    password: str
+    login_type: LoginType | None = None
+    device_type: DeviceType | None = None
 
 
 class TwoFactorVerifyRequest(BaseModel):
@@ -101,15 +108,27 @@ class TokenPair(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+    must_change_password: bool = False
 
 
 class RefreshTokenRequest(BaseModel):
     refresh_token: str
 
 
+def validate_new_password(password: str) -> str:
+    if len(password) < 8 or not all(re.search(pattern, password) for pattern in ("[0-9]", "[A-Z]", "[a-z]")):
+        raise PydanticCustomError(
+            "password_strength", "Use at least 8 characters including a number, an uppercase letter, and a lowercase letter."
+        )
+    return password
+
+
+NewPassword = Annotated[str, AfterValidator(validate_new_password)]
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password: str = Field(min_length=8)
+    new_password: NewPassword
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -118,7 +137,7 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str
-    new_password: str = Field(min_length=8)
+    new_password: NewPassword
 
 
 class VerifyEmailRequest(BaseModel):

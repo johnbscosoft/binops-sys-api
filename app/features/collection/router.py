@@ -10,13 +10,13 @@ from app.database import get_db
 from app.features.collection.models import CollectionArea, CollectionRoute, ContractingOrganisation
 from app.features.collection.schema import CollectionAreaPayload, CollectionRoutePayload, ContractingOrganisationPayload
 from app.features.users.model import User
-from app.features.users.router import get_current_user, require_superuser
+from app.features.users.router import require_permission
 from app.features.vehicle.models import Vehicle
 
 router = APIRouter(prefix="/collection", tags=["waste collection"])
 DbSession = Annotated[Session, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(get_current_user)]
-Superuser = Annotated[User, Depends(require_superuser)]
+CollectionView = Annotated[User, Depends(require_permission("collection.view"))]
+CollectionManage = Annotated[User, Depends(require_permission("collection.manage"))]
 
 
 def area_or_404(db: Session, area_id: UUID, company_id: UUID) -> CollectionArea:
@@ -69,13 +69,13 @@ def validate_route_vehicle(db: Session, vehicle_id: UUID | None, company_id: UUI
 
 
 @router.get("/areas")
-def list_areas(current_user: CurrentUser, db: DbSession) -> dict[str, object]:
+def list_areas(current_user: CollectionView, db: DbSession) -> dict[str, object]:
     areas = db.query(CollectionArea).filter(CollectionArea.company_id == current_user.company_id).order_by(CollectionArea.name).all()
     return success_response([serialize_area(area) for area in areas])
 
 
 @router.post("/areas", status_code=status.HTTP_201_CREATED)
-def create_area(payload: CollectionAreaPayload, current_user: Superuser, db: DbSession) -> dict[str, object]:
+def create_area(payload: CollectionAreaPayload, current_user: CollectionManage, db: DbSession) -> dict[str, object]:
     if payload.service_model == "SUBCONTRACT" and not payload.contracting_organisation_id: raise HTTPException(status_code=422, detail="Select a contracting organisation")
     area_code = payload.area_code or f"{''.join(c for c in payload.name.upper() if c.isalnum())[:3].ljust(3, 'X')}-{db.query(CollectionArea).filter(CollectionArea.company_id == current_user.company_id).count()+1:03d}"
     duplicate = db.query(CollectionArea).filter(CollectionArea.company_id == current_user.company_id, func.lower(CollectionArea.area_code) == area_code.lower()).first()
@@ -87,7 +87,7 @@ def create_area(payload: CollectionAreaPayload, current_user: Superuser, db: DbS
 
 
 @router.put("/areas/{area_id}")
-def update_area(area_id: UUID, payload: CollectionAreaPayload, current_user: Superuser, db: DbSession) -> dict[str, object]:
+def update_area(area_id: UUID, payload: CollectionAreaPayload, current_user: CollectionManage, db: DbSession) -> dict[str, object]:
     if payload.service_model == "SUBCONTRACT" and not payload.contracting_organisation_id: raise HTTPException(status_code=422, detail="Select a contracting organisation")
     area = area_or_404(db, area_id, current_user.company_id)
     duplicate = db.query(CollectionArea).filter(CollectionArea.company_id == current_user.company_id, func.lower(CollectionArea.area_code) == payload.area_code.lower(), CollectionArea.id != area.id).first()
@@ -98,19 +98,19 @@ def update_area(area_id: UUID, payload: CollectionAreaPayload, current_user: Sup
     return success_response(serialize_area(area), message="Collection area updated successfully")
 
 @router.get("/contracting-organisations")
-def list_contracting_organisations(current_user: CurrentUser, db: DbSession):
+def list_contracting_organisations(current_user: CollectionView, db: DbSession):
     items = db.query(ContractingOrganisation).filter(ContractingOrganisation.company_id == current_user.company_id).order_by(ContractingOrganisation.name).all()
     return success_response([serialize_organisation(item) for item in items])
 
 @router.post("/contracting-organisations", status_code=status.HTTP_201_CREATED)
-def create_contracting_organisation(payload: ContractingOrganisationPayload, current_user: Superuser, db: DbSession):
+def create_contracting_organisation(payload: ContractingOrganisationPayload, current_user: CollectionManage, db: DbSession):
     item = ContractingOrganisation(company_id=current_user.company_id, **payload.model_dump())
     db.add(item); db.commit(); db.refresh(item)
     return success_response(serialize_organisation(item), message="Contracting organisation created successfully")
 
 
 @router.delete("/areas/{area_id}")
-def delete_area(area_id: UUID, current_user: Superuser, db: DbSession) -> dict[str, object]:
+def delete_area(area_id: UUID, current_user: CollectionManage, db: DbSession) -> dict[str, object]:
     area = area_or_404(db, area_id, current_user.company_id)
     if db.query(CollectionRoute.id).filter(CollectionRoute.area_id == area.id).first():
         raise HTTPException(status_code=409, detail="This area has routes and cannot be deleted")
@@ -119,13 +119,13 @@ def delete_area(area_id: UUID, current_user: Superuser, db: DbSession) -> dict[s
 
 
 @router.get("/routes")
-def list_routes(current_user: CurrentUser, db: DbSession) -> dict[str, object]:
+def list_routes(current_user: CollectionView, db: DbSession) -> dict[str, object]:
     routes = db.query(CollectionRoute).filter(CollectionRoute.company_id == current_user.company_id).order_by(CollectionRoute.name).all()
     return success_response([serialize_route(route, db) for route in routes])
 
 
 @router.post("/routes", status_code=status.HTTP_201_CREATED)
-def create_route(payload: CollectionRoutePayload, current_user: Superuser, db: DbSession) -> dict[str, object]:
+def create_route(payload: CollectionRoutePayload, current_user: CollectionManage, db: DbSession) -> dict[str, object]:
     validate_route_area(db, payload, current_user.company_id)
     validate_route_vehicle(db, payload.vehicle_id, current_user.company_id)
     duplicate = db.query(CollectionRoute).filter(CollectionRoute.company_id == current_user.company_id, func.lower(CollectionRoute.name) == payload.name.lower()).first()
@@ -138,7 +138,7 @@ def create_route(payload: CollectionRoutePayload, current_user: Superuser, db: D
 
 
 @router.put("/routes/{route_id}")
-def update_route(route_id: UUID, payload: CollectionRoutePayload, current_user: Superuser, db: DbSession) -> dict[str, object]:
+def update_route(route_id: UUID, payload: CollectionRoutePayload, current_user: CollectionManage, db: DbSession) -> dict[str, object]:
     route = route_or_404(db, route_id, current_user.company_id)
     validate_route_area(db, payload, current_user.company_id)
     validate_route_vehicle(db, payload.vehicle_id, current_user.company_id)
@@ -151,7 +151,7 @@ def update_route(route_id: UUID, payload: CollectionRoutePayload, current_user: 
 
 
 @router.delete("/routes/{route_id}")
-def delete_route(route_id: UUID, current_user: Superuser, db: DbSession) -> dict[str, object]:
+def delete_route(route_id: UUID, current_user: CollectionManage, db: DbSession) -> dict[str, object]:
     route = route_or_404(db, route_id, current_user.company_id)
     db.delete(route); db.commit()
     return success_response(message="Collection route deleted successfully")

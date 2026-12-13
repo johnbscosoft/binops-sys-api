@@ -5,9 +5,12 @@ import secrets
 import smtplib
 from dataclasses import dataclass
 from email.message import EmailMessage
+from uuid import UUID
 
 from app.core.config import get_settings
 from app.features.sms_alerts.service import (
+    SmsProvider,
+    send_otp_with_africas_talking,
     send_with_pahappa,
     sms_delivery_configured,
     validate_phone_numbers,
@@ -76,6 +79,7 @@ def deliver_otp(
     *,
     allow_email: bool = True,
     allow_sms: bool = True,
+    sms_provider: SmsProvider = "pahappa",
 ) -> DeliveryResult:
     channels: list[str] = []
     errors: list[str] = []
@@ -91,13 +95,13 @@ def deliver_otp(
     if (
         allow_sms
         and user.phone_number
-        and sms_delivery_configured()
+        and sms_delivery_configured(sms_provider)
     ):
         try:
-            _send_sms(user.phone_number, otp)
+            _send_sms(user.phone_number, otp, company_id=user.company_id, provider=sms_provider)
             channels.append("sms")
         except Exception:
-            logger.warning("Pahappa rejected or could not deliver the OTP SMS")
+            logger.warning("OTP SMS submission failed using %s", sms_provider)
             errors.append("sms")
 
     if not channels:
@@ -108,7 +112,7 @@ def deliver_otp(
         )
         failed = ", ".join(errors) if errors else enabled_channels
         raise OtpDeliveryError(
-            f"OTP delivery is unavailable ({failed}). Configure SMTP or Pahappa SMS."
+            f"OTP delivery is unavailable ({failed}). Check the configured delivery channels."
         )
 
     return DeliveryResult(channels=channels)
@@ -147,11 +151,21 @@ def _smtp_login_and_send(smtp, message: EmailMessage) -> None:
     smtp.send_message(message)
 
 
-def _send_sms(phone_number: str, otp: str) -> None:
+def _send_sms(
+    phone_number: str, otp: str, *, company_id: UUID, provider: SmsProvider = "pahappa",
+) -> None:
     recipients = validate_phone_numbers([normalize_phone_number(phone_number)])
     message = (
         f"Dear User, Your OTP for app Erisa WasteOps Sys is {otp}. "
         f"This code expires in {settings.otp_expire_minutes} mins. "
         "Don't share this code with anyone."
     )
-    send_with_pahappa(recipients, message)
+    redacted_message = message.replace(otp, "[redacted]", 1)
+    if provider == "africas_talking":
+        send_otp_with_africas_talking(
+            recipients[0], message, company_id=company_id, redacted_message=redacted_message,
+        )
+    else:
+        send_with_pahappa(
+            recipients, message, company_id=company_id, redacted_message=redacted_message,
+        )

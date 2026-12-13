@@ -14,11 +14,14 @@ from app.features.property.models import Property, PropertyOccupancy, PropertyUn
 from app.features.property.schema import PropertyPayload, PropertyUnitInput
 from app.features.subscription_plan.models import SubscriptionPlan
 from app.features.users.model import User
-from app.features.users.router import get_current_user
+from app.features.users.router import require_permission
 
 router = APIRouter(prefix="/properties", tags=["properties"])
 DbSession = Annotated[Session, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(get_current_user)]
+PropertyView = Annotated[User, Depends(require_permission("property.view"))]
+PropertyCreate = Annotated[User, Depends(require_permission("property.create"))]
+PropertyEdit = Annotated[User, Depends(require_permission("property.edit"))]
+PropertyDelete = Annotated[User, Depends(require_permission("property.delete"))]
 
 
 def find_property_or_404(db: Session, property_id: UUID, company_id: UUID) -> Property:
@@ -225,7 +228,7 @@ def sync_current_customer_locations(property_record: Property) -> None:
 
 @router.get("")
 def list_properties(
-    current_user: CurrentUser,
+    current_user: PropertyView,
     db: DbSession,
     active_only: bool = False,
 ) -> dict[str, object]:
@@ -239,7 +242,7 @@ def list_properties(
 @router.get("/{property_id}/units")
 def list_property_units(
     property_id: UUID,
-    current_user: CurrentUser,
+    current_user: PropertyView,
     db: DbSession,
     available_only: bool = False,
     include_customer_id: int | None = None,
@@ -257,7 +260,7 @@ def list_property_units(
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_property(
     payload: PropertyPayload,
-    current_user: CurrentUser,
+    current_user: PropertyCreate,
     db: DbSession,
 ) -> dict[str, object]:
     plan = validate_payload(db, payload, current_user.company_id)
@@ -288,7 +291,7 @@ def create_property(
 def update_property(
     property_id: UUID,
     payload: PropertyPayload,
-    current_user: CurrentUser,
+    current_user: PropertyEdit,
     db: DbSession,
 ) -> dict[str, object]:
     property_record = find_property_or_404(db, property_id, current_user.company_id)
@@ -314,7 +317,7 @@ def update_property(
 @router.delete("/{property_id}")
 def delete_property(
     property_id: UUID,
-    current_user: CurrentUser,
+    current_user: PropertyDelete,
     db: DbSession,
 ) -> dict[str, object]:
     property_record = find_property_or_404(db, property_id, current_user.company_id)

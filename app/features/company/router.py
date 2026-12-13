@@ -11,23 +11,18 @@ from app.database import get_db
 from app.features.client_category.service import seed_default_client_categories
 from app.features.company.models import Company
 from app.features.company.schema import CompanyCreate, CompanyRead, CompanyUpdate
+from app.features.company.service import find_company_by_code_or_404, find_company_or_404
+from app.features.users.model import User
+from app.features.users.authorization import ensure_company_default_roles
+from app.features.users.router import require_any_permission, require_permission
 
 router = APIRouter(tags=["companies"])
 DbSession = Annotated[Session, Depends(get_db)]
-
-
-def find_company_or_404(db: Session, company_id: UUID) -> Company:
-    company = db.query(Company).filter(Company.id == company_id).first()
-    if not company:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
-    return company
-
-
-def find_company_by_code_or_404(db: Session, company_code: str) -> Company:
-    company = db.query(Company).filter(Company.company_code == company_code).first()
-    if not company:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
-    return company
+CompanyView = Annotated[
+    User,
+    Depends(require_any_permission("settings.view", "user.view")),
+]
+CompanyManage = Annotated[User, Depends(require_permission("settings.manage"))]
 
 
 def generate_company_code(db: Session) -> str:
@@ -58,24 +53,28 @@ def create_company(company_data: CompanyCreate, db: DbSession) -> dict[str, obje
     db.add(company)
     db.flush()
     seed_default_client_categories(db, company.id)
+    ensure_company_default_roles(db, company.id)
     db.commit()
     db.refresh(company)
     return success_response(company)
 
 
 @router.get("/companies")
-def list_companies(db: DbSession) -> dict[str, object]:
-    companies = db.query(Company).order_by(Company.created_at.desc()).all()
-    return success_response(companies)
+def list_companies(current_user: CompanyView, db: DbSession) -> dict[str, object]:
+    return success_response(find_company_or_404(db, current_user.company_id))
 
 
 @router.get("/companies/{company_id}")
-def get_company(company_id: UUID, db: DbSession) -> dict[str, object]:
+def get_company(company_id: UUID, current_user: CompanyView, db: DbSession) -> dict[str, object]:
+    if company_id != current_user.company_id:
+        raise HTTPException(status_code=403, detail="You cannot access another company")
     return success_response(find_company_or_404(db, company_id))
 
 
 @router.patch("/companies/{company_id}")
-def update_company(company_id: UUID, company_data: CompanyUpdate, db: DbSession) -> dict[str, object]:
+def update_company(company_id: UUID, company_data: CompanyUpdate, current_user: CompanyManage, db: DbSession) -> dict[str, object]:
+    if company_id != current_user.company_id:
+        raise HTTPException(status_code=403, detail="You cannot update another company")
     company = find_company_or_404(db, company_id)
     for field, value in company_data.model_dump(exclude_unset=True).items():
         setattr(company, field, value)
@@ -86,7 +85,9 @@ def update_company(company_id: UUID, company_data: CompanyUpdate, db: DbSession)
 
 
 @router.delete("/companies/{company_id}")
-def delete_company(company_id: UUID, db: DbSession) -> dict[str, object]:
+def delete_company(company_id: UUID, current_user: CompanyManage, db: DbSession) -> dict[str, object]:
+    if company_id != current_user.company_id:
+        raise HTTPException(status_code=403, detail="You cannot delete another company")
     company = find_company_or_404(db, company_id)
     db.delete(company)
     db.commit()

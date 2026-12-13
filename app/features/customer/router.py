@@ -2,6 +2,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.api.responses import success_response
@@ -14,11 +15,16 @@ from app.features.property.models import Property, PropertyOccupancy, PropertyUn
 from app.features.subscription_plan.models import SubscriptionPlan
 from app.features.collection.models import CollectionRoute
 from app.features.users.model import User
-from app.features.users.router import get_current_user
+from app.features.users.authorization import permission_scopes, user_has_scope
+from app.features.users.router import require_permission
 
 router = APIRouter(tags=["Customer"])
 DbSession = Annotated[Session, Depends(get_db)]
 PROPERTY_CATEGORIES = {"apartment": "APARTMENT", "rentals": "RENTAL"}
+CustomerView = Annotated[User, Depends(require_permission("customer.view"))]
+CustomerCreate = Annotated[User, Depends(require_permission("customer.create"))]
+CustomerEdit = Annotated[User, Depends(require_permission("customer.edit"))]
+CustomerDelete = Annotated[User, Depends(require_permission("customer.delete"))]
 
 
 def find_company_category_or_404(
@@ -52,6 +58,62 @@ def find_company_plan_or_404(db: Session, plan_id, company_id) -> SubscriptionPl
     if not plan:
         raise HTTPException(status_code=404, detail="Subscription plan not found or inactive")
     return plan
+
+
+def find_company_route_or_404(
+    db: Session,
+    route_id,
+    company_id,
+) -> CollectionRoute | None:
+    if route_id is None:
+        return None
+    route = (
+        db.query(CollectionRoute)
+        .filter(
+            CollectionRoute.id == route_id,
+            CollectionRoute.company_id == company_id,
+        )
+        .first()
+    )
+    if not route:
+        raise HTTPException(status_code=422, detail="Select a valid collection route")
+    return route
+
+
+def require_customer_scope(
+    db: Session,
+    user: User,
+    permission_code: str,
+    route: CollectionRoute | None,
+) -> None:
+    if not user_has_scope(
+        db,
+        user,
+        permission_code,
+        area_id=route.area_id if route else None,
+        route_id=route.id if route else None,
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="This customer is outside your assigned area or route",
+        )
+
+
+def scoped_customer_query(db: Session, user: User, permission_code: str):
+    query = db.query(Customer).filter(Customer.company_id == user.company_id)
+    scopes = permission_scopes(db, user, permission_code)
+    if any(scope.scope_type == "COMPANY" for scope in scopes):
+        return query
+    area_ids = [scope.scope_id for scope in scopes if scope.scope_type == "AREA"]
+    route_ids = [scope.scope_id for scope in scopes if scope.scope_type == "ROUTE"]
+    permitted_routes = db.query(CollectionRoute.id).filter(
+        CollectionRoute.company_id == user.company_id,
+        or_(
+            CollectionRoute.id.in_(route_ids),
+            CollectionRoute.area_id.in_(area_ids),
+        ),
+    )
+    return query.filter(Customer.collection_route_id.in_(permitted_routes))
 
 
 def active_property_occupancy(customer: Customer) -> PropertyOccupancy | None:
@@ -216,19 +278,6 @@ def apply_customer_values(
     plan: SubscriptionPlan | None,
     property_record: Property | None,
 ) -> None:
-    route = None
-    if payload.collection_route_id:
-        route = (
-            db.query(CollectionRoute)
-            .filter(
-                CollectionRoute.id == payload.collection_route_id,
-                CollectionRoute.company_id == customer.company_id,
-            )
-            .first()
-        )
-        if not route:
-            raise HTTPException(status_code=422, detail="Select a valid collection route")
-
     customer.name = payload.name.strip()
     customer.phone_no = (payload.phone_no.strip() or None) if payload.phone_no else None
     customer.email = (payload.email.strip().lower() or None) if payload.email else None
@@ -261,7 +310,8 @@ def apply_customer_values(
     customer.agreed_price = payload.agreed_price if not property_record or property_record.billing_mode == "TENANT" else None
     customer.client_category_id = category.id
     customer.subscription_plan_id = plan.id if plan else None
-    customer.collection_route_id = route.id if route else None
+    if "collection_route_id" in payload.model_fields_set:
+        customer.collection_route_id = payload.collection_route_id
     customer.service_arrangement = None
     customer.room_pricing_mode = None
     customer.caretaker_name = None
@@ -274,9 +324,13 @@ def apply_customer_values(
 @router.post("/customers", status_code=status.HTTP_201_CREATED)
 def create_customer(
     payload: CreateCustomer,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: CustomerCreate,
     db: DbSession,
 ):
+    route = find_company_route_or_404(
+        db, payload.collection_route_id, current_user.company_id
+    )
+    require_customer_scope(db, current_user, "customer.create", route)
     category = find_company_category_or_404(db, payload.client_category_id, current_user.company_id)
     plan, property_record, unit = validate_customer_payload(
         db, payload, category, current_user.company_id
@@ -293,12 +347,11 @@ def create_customer(
 
 @router.get("/customers")
 def get_customers(
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: CustomerView,
     db: DbSession,
 ):
     customers = (
-        db.query(Customer)
-        .filter(Customer.company_id == current_user.company_id)
+        scoped_customer_query(db, current_user, "customer.view")
         .order_by(Customer.date_entered.desc())
         .all()
     )
@@ -308,14 +361,12 @@ def get_customers(
 @router.get("/customers/{customer_id}")
 def get_customer(
     customer_id: int,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: CustomerView,
     db: DbSession,
 ):
-    customer = (
-        db.query(Customer)
-        .filter(Customer.id == customer_id, Customer.company_id == current_user.company_id)
-        .first()
-    )
+    customer = scoped_customer_query(db, current_user, "customer.view").filter(
+        Customer.id == customer_id
+    ).first()
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
     return success_response(serialize_customer(customer))
@@ -325,7 +376,7 @@ def get_customer(
 def update_customer(
     customer_id: int,
     payload: CreateCustomer,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: CustomerEdit,
     db: DbSession,
 ):
     customer = (
@@ -335,6 +386,15 @@ def update_customer(
     )
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    current_route = find_company_route_or_404(
+        db, customer.collection_route_id, current_user.company_id
+    )
+    require_customer_scope(db, current_user, "customer.edit", current_route)
+    if "collection_route_id" in payload.model_fields_set:
+        target_route = find_company_route_or_404(
+            db, payload.collection_route_id, current_user.company_id
+        )
+        require_customer_scope(db, current_user, "customer.edit", target_route)
     category = find_company_category_or_404(
         db,
         payload.client_category_id,
@@ -351,12 +411,15 @@ def update_customer(
     return success_response(serialize_customer(customer), message="Customer updated successfully")
 
 @router.put("/customers/{customer_id}/route")
-def assign_customer_route(customer_id: int, payload: dict, current_user: Annotated[User, Depends(get_current_user)], db: DbSession):
+def assign_customer_route(customer_id: int, payload: dict, current_user: CustomerEdit, db: DbSession):
     customer = db.query(Customer).filter(Customer.id == customer_id, Customer.company_id == current_user.company_id).first()
     route_id = payload.get("route_id")
     if not customer: raise HTTPException(status_code=404, detail="Customer not found")
+    current_route = find_company_route_or_404(db, customer.collection_route_id, current_user.company_id)
+    require_customer_scope(db, current_user, "customer.edit", current_route)
     route = db.query(CollectionRoute).filter(CollectionRoute.id == route_id, CollectionRoute.company_id == current_user.company_id).first()
     if not route: raise HTTPException(status_code=422, detail="Select a valid collection route")
+    require_customer_scope(db, current_user, "customer.edit", route)
     customer.collection_route_id = route.id; db.commit(); db.refresh(customer)
     return success_response(serialize_customer(customer), message="Customer route assigned successfully")
 
@@ -364,7 +427,7 @@ def assign_customer_route(customer_id: int, payload: dict, current_user: Annotat
 @router.delete("/customers/{customer_id}")
 def delete_customer(
     customer_id: int,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: CustomerDelete,
     db: DbSession,
 ):
     customer = (
@@ -374,6 +437,10 @@ def delete_customer(
     )
     if not customer:
         raise HTTPException(status_code=404, detail="Customer not found")
+    route = find_company_route_or_404(
+        db, customer.collection_route_id, current_user.company_id
+    )
+    require_customer_scope(db, current_user, "customer.delete", route)
     if customer.property_occupancies:
         raise HTTPException(
             status_code=409,

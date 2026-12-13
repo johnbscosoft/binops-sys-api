@@ -9,14 +9,14 @@ from app.api.responses import success_response
 from app.database import get_db
 from app.features.staff.models import Staff
 from app.features.users.model import User
-from app.features.users.router import get_current_user, require_superuser
+from app.features.users.router import require_permission
 from app.features.vehicle.models import Vehicle
 from app.features.vehicle.schema import VehiclePayload
 
 router = APIRouter(prefix="/vehicles", tags=["vehicles"])
 DbSession = Annotated[Session, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(get_current_user)]
-Superuser = Annotated[User, Depends(require_superuser)]
+VehicleView = Annotated[User, Depends(require_permission("vehicle.view"))]
+VehicleManage = Annotated[User, Depends(require_permission("vehicle.manage"))]
 
 
 def vehicle_or_404(db: Session, vehicle_id: UUID, company_id: UUID) -> Vehicle:
@@ -36,13 +36,13 @@ def serialize(item: Vehicle) -> dict:
 
 
 @router.get("")
-def list_vehicles(current_user: CurrentUser, db: DbSession):
+def list_vehicles(current_user: VehicleView, db: DbSession):
     items = db.query(Vehicle).options(joinedload(Vehicle.driver)).filter(Vehicle.company_id == current_user.company_id).order_by(Vehicle.plate_number).all()
     return success_response([serialize(item) for item in items])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-def create_vehicle(payload: VehiclePayload, current_user: Superuser, db: DbSession):
+def create_vehicle(payload: VehiclePayload, current_user: VehicleManage, db: DbSession):
     validate_driver(db, payload.driver_id, current_user.company_id)
     if db.query(Vehicle.id).filter(Vehicle.company_id == current_user.company_id, func.lower(Vehicle.plate_number) == payload.plate_number.lower()).first():
         raise HTTPException(status_code=409, detail="A vehicle with this plate number already exists")
@@ -52,7 +52,7 @@ def create_vehicle(payload: VehiclePayload, current_user: Superuser, db: DbSessi
 
 
 @router.put("/{vehicle_id}")
-def update_vehicle(vehicle_id: UUID, payload: VehiclePayload, current_user: Superuser, db: DbSession):
+def update_vehicle(vehicle_id: UUID, payload: VehiclePayload, current_user: VehicleManage, db: DbSession):
     item = vehicle_or_404(db, vehicle_id, current_user.company_id)
     validate_driver(db, payload.driver_id, current_user.company_id)
     if db.query(Vehicle.id).filter(Vehicle.company_id == current_user.company_id, func.lower(Vehicle.plate_number) == payload.plate_number.lower(), Vehicle.id != item.id).first():
@@ -64,7 +64,7 @@ def update_vehicle(vehicle_id: UUID, payload: VehiclePayload, current_user: Supe
 
 
 @router.delete("/{vehicle_id}")
-def delete_vehicle(vehicle_id: UUID, current_user: Superuser, db: DbSession):
+def delete_vehicle(vehicle_id: UUID, current_user: VehicleManage, db: DbSession):
     item = vehicle_or_404(db, vehicle_id, current_user.company_id)
     db.delete(item); db.commit()
     return success_response(message="Vehicle deleted successfully")

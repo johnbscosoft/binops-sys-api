@@ -2,11 +2,14 @@ from typing import Literal
 
 from pydantic import BaseModel, model_validator
 
+from app.features.sms_alerts.service import SmsProvider
+
 
 class AuthenticationSettingsUpdate(BaseModel):
     otp_enabled: bool
     email_otp_enabled: bool
     sms_otp_enabled: bool
+    sms_otp_provider: SmsProvider | None = None
     google_location_enabled: bool = False
     location_provider: Literal["MANUAL", "GOOGLE"] = "MANUAL"
 

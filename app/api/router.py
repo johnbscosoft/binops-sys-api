@@ -15,6 +15,7 @@ from app.features.schedule.router import router as schedule_router
 from app.features.daily_job.router import router as daily_job_router
 from app.features.invoice.router import router as invoice_router
 from app.features.sms_alerts.router import router as sms_alerts_router
+from app.features.users.rbac_router import router as rbac_router
 from app.features.users.router import router as users_router
 from app.features.vehicle.router import router as vehicle_router
 
@@ -37,4 +38,5 @@ api_router.include_router(daily_job_router)
 api_router.include_router(invoice_router)
 api_router.include_router(sms_alerts_router)
 api_router.include_router(users_router)
+api_router.include_router(rbac_router)
 api_router.include_router(vehicle_router)

@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import string
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -48,6 +49,10 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 def create_plain_token() -> str:
     return secrets.token_urlsafe(48)
+
+
+def generate_temporary_password() -> str:
+    return ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(6))
 
 
 def _base64url_encode(value: bytes) -> str:

@@ -83,9 +83,10 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    errors = [{key: issue[key] for key in ("type", "loc", "msg")} for issue in exc.errors()]
     return JSONResponse(
         status_code=422,
-        content=error_response(message="Validation failed", data=exc.errors()),
+        content=error_response(message="Validation failed", data=errors),
     )
 
 

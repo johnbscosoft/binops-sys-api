@@ -18,11 +18,13 @@ from app.features.contract.schema import CustomerContractCreate
 from app.features.customer.models import Customer
 from app.features.subscription_plan.models import SubscriptionPlan
 from app.features.users.model import User
-from app.features.users.router import get_current_user
+from app.features.users.router import require_permission
 
 router = APIRouter(prefix="/contracts", tags=["customer contracts"])
 DbSession = Annotated[Session, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(get_current_user)]
+ContractView = Annotated[User, Depends(require_permission("subscription.view"))]
+ContractCreate = Annotated[User, Depends(require_permission("subscription.create"))]
+ContractDelete = Annotated[User, Depends(require_permission("subscription.delete"))]
 
 
 def _add_months(value: date, months: int) -> date:
@@ -68,7 +70,7 @@ def _find_contract(db: Session, contract_id: UUID, company_id: UUID) -> Customer
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_contract(
     contract_data: CustomerContractCreate,
-    current_user: CurrentUser,
+    current_user: ContractCreate,
     db: DbSession,
 ) -> dict[str, object]:
     customer = (
@@ -125,7 +127,7 @@ def create_contract(
 
 
 @router.get("")
-def list_contracts(current_user: CurrentUser, db: DbSession) -> dict[str, object]:
+def list_contracts(current_user: ContractView, db: DbSession) -> dict[str, object]:
     contracts = (
         db.query(CustomerContract)
         .filter(CustomerContract.company_id == current_user.company_id)
@@ -136,12 +138,12 @@ def list_contracts(current_user: CurrentUser, db: DbSession) -> dict[str, object
 
 
 @router.get("/{contract_id}")
-def get_contract(contract_id: UUID, current_user: CurrentUser, db: DbSession) -> dict[str, object]:
+def get_contract(contract_id: UUID, current_user: ContractView, db: DbSession) -> dict[str, object]:
     return success_response(_find_contract(db, contract_id, current_user.company_id))
 
 
 @router.get("/{contract_id}/pdf")
-def view_contract_pdf(contract_id: UUID, current_user: CurrentUser, db: DbSession) -> Response:
+def view_contract_pdf(contract_id: UUID, current_user: ContractView, db: DbSession) -> Response:
     contract = _find_contract(db, contract_id, current_user.company_id)
     customer = (
         db.query(Customer)
@@ -166,7 +168,7 @@ def view_contract_pdf(contract_id: UUID, current_user: CurrentUser, db: DbSessio
 
 
 @router.delete("/{contract_id}")
-def delete_contract(contract_id: UUID, current_user: CurrentUser, db: DbSession) -> dict[str, object]:
+def delete_contract(contract_id: UUID, current_user: ContractDelete, db: DbSession) -> dict[str, object]:
     contract = _find_contract(db, contract_id, current_user.company_id)
     db.delete(contract)
     db.commit()

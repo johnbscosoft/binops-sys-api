@@ -61,18 +61,19 @@ class Settings(BaseModel):
 
     sms_default_country_code: str = os.getenv("SMS_DEFAULT_COUNTRY_CODE", "+256")
 
+    # Pahappa Comms API. Keep these values in the deployment environment, never in the UI.
     pahappa_sms_endpoint: str = os.getenv("PAHAPPA_SMS_ENDPOINT", "https://comms.egosms.co/api/v1/json/")
     pahappa_sms_username: str | None = os.getenv("PAHAPPA_SMS_USERNAME")
     pahappa_sms_api_key: str | None = os.getenv("PAHAPPA_SMS_API_KEY")
     pahappa_sms_sender_id: str | None = os.getenv("PAHAPPA_SMS_SENDER_ID", "binops")
     pahappa_sms_priority: int = int(os.getenv("PAHAPPA_SMS_PRIORITY", "1"))
 
+    africas_talking_username: str = os.getenv("AFRICAS_TALKING_USERNAME", "").strip()
+    africas_talking_api_key: str = os.getenv("AFRICAS_TALKING_API_KEY", "").strip()
+    africas_talking_sender_id: str = os.getenv("AFRICAS_TALKING_SENDER_ID", "AFRSTKLG").strip()
+
 
 @lru_cache
 def get_settings() -> Settings:
     # Cache settings so every import uses the same config instance.
     return Settings()
-
-
- 
-# 3ka7RZvHZS

@@ -1,0 +1,1 @@
+ALTER TABLE staff ALTER COLUMN phone_number TYPE VARCHAR(12);

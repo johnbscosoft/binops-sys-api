@@ -8,8 +8,8 @@ from app.api.responses import success_response
 from app.database import get_db
 from app.features.staff_designation.models import StaffDesignation
 from app.features.users.model import User
-from app.features.users.router import get_current_user, require_superuser
-router=APIRouter(prefix='/staff-designations', tags=['staff designations']); Db=Annotated[Session,Depends(get_db)]; Current=Annotated[User,Depends(get_current_user)]; Admin=Annotated[User,Depends(require_superuser)]
+from app.features.users.router import require_permission
+router=APIRouter(prefix='/staff-designations', tags=['staff designations']); Db=Annotated[Session,Depends(get_db)]; Current=Annotated[User,Depends(require_permission('staff.view'))]; Admin=Annotated[User,Depends(require_permission('staff.manage'))]
 class Payload(BaseModel): name:str=Field(min_length=2,max_length=100); is_active:bool=True
 def one(db,id,company):
     item=db.query(StaffDesignation).filter_by(id=id,company_id=company).first()

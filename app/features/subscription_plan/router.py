@@ -9,11 +9,14 @@ from app.database import get_db
 from app.features.subscription_plan.models import SubscriptionPlan
 from app.features.subscription_plan.schema import SubscriptionPlanCreate, SubscriptionPlanUpdate
 from app.features.users.model import User
-from app.features.users.router import get_current_user
+from app.features.users.router import require_permission
 
 router = APIRouter(prefix="/subscription-plans", tags=["subscription plans"])
 DbSession = Annotated[Session, Depends(get_db)]
-CurrentUser = Annotated[User, Depends(get_current_user)]
+SubscriptionView = Annotated[User, Depends(require_permission("subscription.view"))]
+SubscriptionCreate = Annotated[User, Depends(require_permission("subscription.create"))]
+SubscriptionEdit = Annotated[User, Depends(require_permission("subscription.edit"))]
+SubscriptionDelete = Annotated[User, Depends(require_permission("subscription.delete"))]
 
 
 def find_plan_or_404(db: Session, plan_id: UUID, company_id: UUID) -> SubscriptionPlan:
@@ -36,7 +39,7 @@ def find_plan_or_404(db: Session, plan_id: UUID, company_id: UUID) -> Subscripti
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_subscription_plan(
     plan_data: SubscriptionPlanCreate,
-    current_user: CurrentUser,
+    current_user: SubscriptionCreate,
     db: DbSession,
 ) -> dict[str, object]:
     plan = SubscriptionPlan(company_id=current_user.company_id, **plan_data.model_dump())
@@ -48,7 +51,7 @@ def create_subscription_plan(
 
 @router.get("")
 def list_subscription_plans(
-    current_user: CurrentUser,
+    current_user: SubscriptionView,
     db: DbSession,
     active_only: bool = False,
 ) -> dict[str, object]:
@@ -64,7 +67,7 @@ def list_subscription_plans(
 @router.get("/{plan_id}")
 def get_subscription_plan(
     plan_id: UUID,
-    current_user: CurrentUser,
+    current_user: SubscriptionView,
     db: DbSession,
 ) -> dict[str, object]:
     return success_response(find_plan_or_404(db, plan_id, current_user.company_id))
@@ -74,7 +77,7 @@ def get_subscription_plan(
 def update_subscription_plan(
     plan_id: UUID,
     plan_data: SubscriptionPlanUpdate,
-    current_user: CurrentUser,
+    current_user: SubscriptionEdit,
     db: DbSession,
 ) -> dict[str, object]:
     plan = find_plan_or_404(db, plan_id, current_user.company_id)
@@ -89,7 +92,7 @@ def update_subscription_plan(
 @router.delete("/{plan_id}")
 def delete_subscription_plan(
     plan_id: UUID,
-    current_user: CurrentUser,
+    current_user: SubscriptionDelete,
     db: DbSession,
 ) -> dict[str, object]:
     plan = find_plan_or_404(db, plan_id, current_user.company_id)

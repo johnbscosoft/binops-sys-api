@@ -13,12 +13,15 @@ from app.features.customer.models import Customer
 from app.features.daily_job.models import DailyJob, TodaysPickup
 from app.features.schedule.models import CollectionSchedule
 from app.features.users.model import User
-from app.features.users.router import get_current_user, require_superuser
+from app.features.users.authorization import permission_scopes, user_has_scope
+from app.features.users.router import require_permission
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
 Db = Annotated[Session, Depends(get_db)]
-Current = Annotated[User, Depends(get_current_user)]
-Admin = Annotated[User, Depends(require_superuser)]
+ScheduleView = Annotated[User, Depends(require_permission("schedule.view"))]
+ScheduleCreate = Annotated[User, Depends(require_permission("schedule.create"))]
+ScheduleEdit = Annotated[User, Depends(require_permission("schedule.edit"))]
+ScheduleDelete = Annotated[User, Depends(require_permission("schedule.delete"))]
 
 WEEKDAYS = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
 TEMPLATE_STATUS = "Template"
@@ -184,25 +187,51 @@ def reconcile_daily_jobs(db: Session, schedule: CollectionSchedule, company_id: 
 
 
 @router.get("")
-def list_items(user: Current, db: Db):
-    items = db.query(CollectionSchedule).filter(
+def list_items(user: ScheduleView, db: Db):
+    query = db.query(CollectionSchedule).filter(
         CollectionSchedule.company_id == user.company_id,
         CollectionSchedule.status != TEMPLATE_STATUS,
-    ).order_by(CollectionSchedule.start_date.desc()).all()
+    )
+    scopes = permission_scopes(db, user, "schedule.view")
+    if not any(scope.scope_type == "COMPANY" for scope in scopes):
+        area_ids = [scope.scope_id for scope in scopes if scope.scope_type == "AREA"]
+        route_ids = [scope.scope_id for scope in scopes if scope.scope_type == "ROUTE"]
+        query = query.filter(
+            CollectionSchedule.area_id.in_(area_ids)
+            | CollectionSchedule.route_id.in_(route_ids)
+        )
+    items = query.order_by(CollectionSchedule.start_date.desc()).all()
     return success_response([serialize(item, db) for item in items])
 
 
 @router.get("/templates")
-def list_templates(user: Current, db: Db):
-    items = db.query(CollectionSchedule).filter_by(
+def list_templates(user: ScheduleView, db: Db):
+    query = db.query(CollectionSchedule).filter_by(
         company_id=user.company_id,
         status=TEMPLATE_STATUS,
-    ).order_by(CollectionSchedule.created_at.desc()).all()
+    )
+    scopes = permission_scopes(db, user, "schedule.view")
+    if not any(scope.scope_type == "COMPANY" for scope in scopes):
+        area_ids = [scope.scope_id for scope in scopes if scope.scope_type == "AREA"]
+        route_ids = [scope.scope_id for scope in scopes if scope.scope_type == "ROUTE"]
+        query = query.filter(
+            CollectionSchedule.area_id.in_(area_ids)
+            | CollectionSchedule.route_id.in_(route_ids)
+        )
+    items = query.order_by(CollectionSchedule.created_at.desc()).all()
     return success_response([serialize(item, db) for item in items])
 
 
 @router.post("")
-def create(payload: Payload, user: Admin, db: Db):
+def create(payload: Payload, user: ScheduleCreate, db: Db):
+    if not user_has_scope(
+        db,
+        user,
+        "schedule.create",
+        area_id=payload.area_id,
+        route_id=payload.route_id,
+    ):
+        raise HTTPException(403, "This schedule is outside your assigned area or route")
     route = db.query(CollectionRoute).filter_by(
         id=payload.route_id,
         company_id=user.company_id,
@@ -254,7 +283,7 @@ def create(payload: Payload, user: Admin, db: Db):
 
 
 @router.put("/{item_id}")
-def update(item_id: UUID, payload: Payload, user: Admin, db: Db):
+def update(item_id: UUID, payload: Payload, user: ScheduleEdit, db: Db):
     schedule = db.query(CollectionSchedule).filter(
         CollectionSchedule.id == item_id,
         CollectionSchedule.company_id == user.company_id,
@@ -262,6 +291,18 @@ def update(item_id: UUID, payload: Payload, user: Admin, db: Db):
     ).first()
     if not schedule:
         raise HTTPException(404, "Schedule not found")
+    if not user_has_scope(
+        db, user, "schedule.edit", area_id=schedule.area_id, route_id=schedule.route_id,
+    ):
+        raise HTTPException(403, "This schedule is outside your assigned area or route")
+    if not user_has_scope(
+        db,
+        user,
+        "schedule.edit",
+        area_id=payload.area_id,
+        route_id=payload.route_id,
+    ):
+        raise HTTPException(403, "This schedule is outside your assigned area or route")
     route = db.query(CollectionRoute).filter_by(
         id=payload.route_id,
         company_id=user.company_id,
@@ -308,10 +349,18 @@ def update(item_id: UUID, payload: Payload, user: Admin, db: Db):
 
 
 @router.delete("/{item_id}")
-def delete(item_id: UUID, user: Admin, db: Db):
+def delete(item_id: UUID, user: ScheduleDelete, db: Db):
     item = db.query(CollectionSchedule).filter_by(id=item_id, company_id=user.company_id).first()
     if not item:
         raise HTTPException(404, "Schedule not found")
+    if not user_has_scope(
+        db,
+        user,
+        "schedule.delete",
+        area_id=item.area_id,
+        route_id=item.route_id,
+    ):
+        raise HTTPException(403, "This schedule is outside your assigned area or route")
     db.delete(item)
     db.commit()
     return success_response(message="Schedule deleted successfully")

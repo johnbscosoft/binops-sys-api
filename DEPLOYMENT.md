@@ -168,6 +168,13 @@ Back up PostgreSQL before applying schema changes. Apply only reviewed migration
 files required by the version being deployed. Do not automatically run
 unreviewed migrations from the API container.
 
+The API reads the RBAC and invoice payment tables, login-session metadata, SMS
+delivery logs, staff links, the OTP provider setting and the password-change
+flag. Before deploying a build with these features, verify that the matching
+files in `migrations/manual/` through `033_link_users_to_staff.sql` have been
+applied. The customer collection-route and multi-tenant RBAC migrations both
+start with `026`; track them by full filename.
+
 ## Manual rollback
 
 Put the previous known-good tag in `.deploy.env`:
