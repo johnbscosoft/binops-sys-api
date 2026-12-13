@@ -46,5 +46,3 @@ class CreateCustomer(BaseModel):
     caretaker_phone: str | None = Field(default=None, max_length=40)
     rooms: list[CustomerRoomInput] = Field(default_factory=list)
     status: str = Field(default="Active", pattern="^(Active|Inactive)$")
-    added_by: str | None = None
-    updated_by: str | None = None

@@ -3,6 +3,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -14,7 +15,7 @@ from app.features.company.schema import CompanyCreate, CompanyRead, CompanyUpdat
 from app.features.company.service import find_company_by_code_or_404, find_company_or_404
 from app.features.users.model import User
 from app.features.users.authorization import ensure_company_default_roles
-from app.features.users.router import require_any_permission, require_permission
+from app.features.users.router import get_current_session, require_any_permission, require_permission
 
 router = APIRouter(tags=["companies"])
 DbSession = Annotated[Session, Depends(get_db)]
@@ -23,6 +24,7 @@ CompanyView = Annotated[
     Depends(require_any_permission("settings.view", "user.view")),
 ]
 CompanyManage = Annotated[User, Depends(require_permission("settings.manage"))]
+OptionalBearer = Annotated[HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))]
 
 
 def generate_company_code(db: Session) -> str:
@@ -34,7 +36,11 @@ def generate_company_code(db: Session) -> str:
 
 
 @router.post("/companies", status_code=status.HTTP_201_CREATED)
-def create_company(company_data: CompanyCreate, db: DbSession) -> dict[str, object]:
+def create_company(
+    company_data: CompanyCreate, db: DbSession, credentials: OptionalBearer = None,
+) -> dict[str, object]:
+    if credentials is not None:
+        get_current_session(credentials, db)
     existing_company = (
         db.query(Company)
         .filter(or_(Company.name == company_data.name, Company.email == company_data.email))

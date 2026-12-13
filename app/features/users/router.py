@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.responses import success_response
 from app.core.config import get_settings
-from app.database import get_db
+from app.database import get_db, set_insert_actor
 from app.features.authentication_settings.models import AuthenticationSettings
 from app.features.company.service import find_company_by_code_or_404
 from app.features.company.models import Company
@@ -124,6 +124,7 @@ def lock_two_factor_challenge(db: Session, challenge_id: UUID) -> TwoFactorChall
 
 def send_temporary_password(
     recipients: list[str], user: User, temporary_password: str, *, introduction: str,
+    actor_username: str | None,
 ) -> None:
     message = f"{introduction} Username: {user.username}, Password: "
     send_with_pahappa(
@@ -131,6 +132,7 @@ def send_temporary_password(
         f"{message}{temporary_password}",
         company_id=user.company_id,
         redacted_message=f"{message}[redacted]",
+        actor_username=actor_username,
     )
 
 
@@ -155,6 +157,7 @@ def create_session(
     device_type: DeviceType | None = None,
     username: str | None = None,
 ) -> TokenPair:
+    set_insert_actor(db, user.username)
     access_expires_at = access_token_expires_at()
     access_token = create_jwt_token(
         {
@@ -204,6 +207,7 @@ def create_two_factor_challenge(
     login_type: LoginType | None = None,
     device_type: DeviceType | None = None,
 ) -> TwoFactorChallenge:
+    set_insert_actor(db, user.username)
     now = now_utc()
     db.query(TwoFactorChallenge).filter(
         TwoFactorChallenge.user_id == user.id,
@@ -233,6 +237,7 @@ def create_two_factor_challenge(
             allow_email=allow_email,
             allow_sms=allow_sms,
             sms_provider=sms_provider,
+            actor_username=user.username,
         )
     except OtpDeliveryError as error:
         db.rollback()
@@ -285,6 +290,7 @@ def get_current_session(
             detail="Invalid or expired access token",
         )
 
+    set_insert_actor(db, session.user.username)
     return session
 
 
@@ -572,6 +578,7 @@ def resend_two_factor(
                 else True
             ),
             sms_provider=authentication_settings.sms_otp_provider if authentication_settings else "pahappa",
+            actor_username=challenge.user.username,
         )
     except OtpDeliveryError as error:
         raise HTTPException(
@@ -827,6 +834,7 @@ def admin_create_user(
         send_temporary_password(
             recipients, user, temporary_password,
             introduction="Dear User, Your account has successfully been created on ERISA WasteOps System:",
+            actor_username=current_user.username,
         )
     except HTTPException as error:
         db.rollback()
@@ -945,6 +953,7 @@ def admin_reset_user_password(
         send_temporary_password(
             recipients, user, temporary_password,
             introduction="Dear User, Your password has been reset on ERISA WasteOps System:",
+            actor_username=current_user.username,
         )
     except HTTPException as error:
         db.rollback()

@@ -41,11 +41,11 @@ class SmsAlertsTests(TestCase):
             patch.object(service.settings, "pahappa_sms_api_key", "test-key"),
             patch.object(service.settings, "pahappa_sms_sender_id", "binops"),
             patch.object(service, "urlopen") as urlopen,
-            patch.object(service, "_log_sms_attempt"),
+            patch.object(service, "_log_sms_attempt") as logged,
         ):
             provider = urlopen.return_value.__enter__.return_value
             provider.read.return_value = b'{"Status":"OK","MsgFollowUpUniqueCode":"test-reference"}'
-            response = sms.send_bulk_sms(payload, user=SimpleNamespace(company_id=uuid4()))
+            response = sms.send_bulk_sms(payload, user=SimpleNamespace(company_id=uuid4(), username="dispatcher"))
 
         request = urlopen.call_args.args[0]
         sent = json.loads(request.data)
@@ -54,6 +54,7 @@ class SmsAlertsTests(TestCase):
             "256700000001", "256750000002",
         ])
         self.assertEqual(response["data"][0]["tracking_code"], "test-reference")
+        self.assertEqual(logged.call_args.kwargs["actor_username"], "dispatcher")
 
     def test_login_otp_uses_pahappa_and_the_erisa_message(self):
         user = SimpleNamespace(phone_number="0700000001", company_id=uuid4())

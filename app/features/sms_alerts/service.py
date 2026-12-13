@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
-from app.database import SessionLocal
+from app.database import SessionLocal, set_insert_actor
 from app.features.sms_alerts.models import SmsDeliveryLog
 
 settings = get_settings()
@@ -125,21 +125,25 @@ def _log_sms_attempt(
     attempted_at: datetime,
     sent_at: datetime | None,
     provider_response: dict,
+    *,
+    actor_username: str | None = None,
 ) -> None:
     try:
-        with SessionLocal.begin() as db:
-            db.add_all(
-                SmsDeliveryLog(
-                    company_id=company_id,
-                    recipient_number=recipient,
-                    message=message,
-                    attempted_at=attempted_at,
-                    sent_at=sent_at,
-                    provider_response=provider_response,
-                    status="sent" if sent_at is not None else "not_sent",
+        with SessionLocal() as db:
+            set_insert_actor(db, actor_username)
+            with db.begin():
+                db.add_all(
+                    SmsDeliveryLog(
+                        company_id=company_id,
+                        recipient_number=recipient,
+                        message=message,
+                        attempted_at=attempted_at,
+                        sent_at=sent_at,
+                        provider_response=provider_response,
+                        status="sent" if sent_at is not None else "not_sent",
+                    )
+                    for recipient in recipients
                 )
-                for recipient in recipients
-            )
     except SQLAlchemyError as error:
         # An audit write failure must not cause another SMS attempt or break login.
         logger.error("Failed to record SMS delivery attempt (%s)", type(error).__name__)
@@ -201,6 +205,7 @@ def send_otp_with_africas_talking(
     *,
     company_id: UUID,
     redacted_message: str,
+    actor_username: str | None = None,
 ) -> None:
     attempted_at = datetime.now(timezone.utc)
     response = {"provider": "africas_talking"}
@@ -215,7 +220,10 @@ def send_otp_with_africas_talking(
         response["error"] = error.detail
         raise
     finally:
-        _log_sms_attempt(company_id, [recipient], redacted_message, attempted_at, sent_at, response)
+        _log_sms_attempt(
+            company_id, [recipient], redacted_message, attempted_at, sent_at, response,
+            actor_username=actor_username,
+        )
 
 
 def send_with_pahappa(
@@ -224,6 +232,7 @@ def send_with_pahappa(
     *,
     company_id: UUID,
     redacted_message: str | None = None,
+    actor_username: str | None = None,
 ) -> dict:
     attempted_at = datetime.now(timezone.utc)
     stored_message = message if redacted_message is None else redacted_message
@@ -237,7 +246,10 @@ def send_with_pahappa(
                 response["provider"] = error.response
         elif isinstance(error, SmsProviderError) and "http_status" in error.response:
             response["http_status"] = error.response["http_status"]
-        _log_sms_attempt(company_id, recipients, stored_message, attempted_at, None, response)
+        _log_sms_attempt(
+            company_id, recipients, stored_message, attempted_at, None, response,
+            actor_username=actor_username,
+        )
         raise
 
     submitted_at = datetime.now(timezone.utc)
@@ -246,7 +258,10 @@ def send_with_pahappa(
         for key in ("Status", "Cost", "MsgFollowUpUniqueCode")
         if key in provider_response
     }
-    _log_sms_attempt(company_id, recipients, stored_message, attempted_at, submitted_at, stored_response)
+    _log_sms_attempt(
+        company_id, recipients, stored_message, attempted_at, submitted_at, stored_response,
+        actor_username=actor_username,
+    )
 
     return {
         "provider": "Pahappa Comms API",

@@ -29,12 +29,16 @@ def get_sms_balance(_user: SmsOperator):
 @router.post("/send")
 def send_single_sms(payload: SingleSmsPayload, user: SmsOperator):
     recipients = validate_phone_numbers([payload.phone_number])
-    result = send_with_pahappa(recipients, payload.message.strip(), company_id=user.company_id)
+    result = send_with_pahappa(
+        recipients, payload.message.strip(), company_id=user.company_id, actor_username=user.username,
+    )
     return success_response(result, message="SMS submitted to Pahappa")
 
 
 @router.post("/send-bulk")
 def send_bulk_sms(payload: BulkSmsPayload, user: SmsOperator):
     recipients = validate_phone_numbers(payload.phone_numbers)
-    result = send_with_pahappa(recipients, payload.message.strip(), company_id=user.company_id)
+    result = send_with_pahappa(
+        recipients, payload.message.strip(), company_id=user.company_id, actor_username=user.username,
+    )
     return success_response(result, message=f"{len(recipients)} SMS messages submitted to Pahappa")

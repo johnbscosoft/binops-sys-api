@@ -80,6 +80,7 @@ def deliver_otp(
     allow_email: bool = True,
     allow_sms: bool = True,
     sms_provider: SmsProvider = "pahappa",
+    actor_username: str | None = None,
 ) -> DeliveryResult:
     channels: list[str] = []
     errors: list[str] = []
@@ -98,7 +99,10 @@ def deliver_otp(
         and sms_delivery_configured(sms_provider)
     ):
         try:
-            _send_sms(user.phone_number, otp, company_id=user.company_id, provider=sms_provider)
+            _send_sms(
+                user.phone_number, otp, company_id=user.company_id,
+                provider=sms_provider, actor_username=actor_username,
+            )
             channels.append("sms")
         except Exception:
             logger.warning("OTP SMS submission failed using %s", sms_provider)
@@ -153,6 +157,7 @@ def _smtp_login_and_send(smtp, message: EmailMessage) -> None:
 
 def _send_sms(
     phone_number: str, otp: str, *, company_id: UUID, provider: SmsProvider = "pahappa",
+    actor_username: str | None = None,
 ) -> None:
     recipients = validate_phone_numbers([normalize_phone_number(phone_number)])
     message = (
@@ -164,8 +169,10 @@ def _send_sms(
     if provider == "africas_talking":
         send_otp_with_africas_talking(
             recipients[0], message, company_id=company_id, redacted_message=redacted_message,
+            actor_username=actor_username,
         )
     else:
         send_with_pahappa(
             recipients, message, company_id=company_id, redacted_message=redacted_message,
+            actor_username=actor_username,
         )

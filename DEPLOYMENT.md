@@ -175,6 +175,15 @@ files in `migrations/manual/` through `033_link_users_to_staff.sql` have been
 applied. The customer collection-route and multi-tenant RBAC migrations both
 start with `026`; track them by full filename.
 
+Apply `034_add_insert_actor.sql` followed by `035_add_update_actor.sql` in the
+application schema. New rows record the logged-in username in both audit
+fields. Later edits preserve `added_by` and use the logged-in editor for
+`updated_by`. If there is no verified editor, the prior `updated_by` is kept,
+with `added_by` as a fallback. The migration also fills missing `updated_by`
+values from existing `added_by` values. A trusted maintenance job can set its
+actor for a transaction with `SET LOCAL wasteops.added_by = 'maintenance-account'`.
+Use the same trigger on new application tables, or rerun migration `035`.
+
 ## Manual rollback
 
 Put the previous known-good tag in `.deploy.env`:

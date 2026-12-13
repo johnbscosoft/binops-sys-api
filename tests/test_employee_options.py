@@ -37,7 +37,9 @@ class EmployeeOptionsTests(TestCase):
         )
         self.db.add_all([self.company, self.other])
         self.db.flush()
-        self.user = SimpleNamespace(id=uuid4(), company_id=self.company.id, is_superuser=True)
+        self.user = SimpleNamespace(
+            id=uuid4(), company_id=self.company.id, is_superuser=True, username="company.admin",
+        )
 
     def test_returns_only_employee_prefill_fields_from_selected_company(self):
         self.db.add_all([

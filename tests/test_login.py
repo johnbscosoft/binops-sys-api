@@ -5,6 +5,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.features.authentication_settings.models import AuthenticationSettings
 from app.features.users.model import AuthorizationAuditLog, PasswordResetToken, TwoFactorChallenge, User, UserSession
 from app.features.users.router import (
-    admin_create_user, admin_reset_user_password, change_password, get_current_user, login_user,
+    admin_create_user, admin_reset_user_password, change_password, get_current_session, get_current_user, login_user,
     refresh_session, verify_two_factor,
 )
 from app.features.users.schema import (
@@ -54,6 +55,11 @@ class LoginTests(TestCase):
         self.assertEqual(session.username, "jane.doe")
         self.assertEqual(session.login_type, "web")
         self.assertIsNone(session.device_type)
+
+        self.db.info.clear()
+        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=response["data"][0]["access_token"])
+        self.assertEqual(get_current_session(credentials, self.db).id, session.id)
+        self.assertEqual(self.db.info["wasteops.added_by"], "jane.doe")
 
     def test_mobile_metadata_survives_two_factor_and_refresh(self):
         self.settings.otp_enabled = True

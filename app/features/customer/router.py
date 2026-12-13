@@ -317,8 +317,6 @@ def apply_customer_values(
     customer.caretaker_name = None
     customer.caretaker_phone = None
     customer.status = payload.status
-    customer.added_by = payload.added_by or customer.added_by
-    customer.updated_by = payload.updated_by
 
 
 @router.post("/customers", status_code=status.HTTP_201_CREATED)
