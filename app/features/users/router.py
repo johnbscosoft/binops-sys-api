@@ -3,6 +3,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from app.core.config import get_settings
 from app.database import get_db
 from app.features.authentication_settings.models import AuthenticationSettings
 from app.features.company.router import find_company_by_code_or_404
+from app.features.users.authorization import serialize_effective_access
 from app.features.users.model import (
     EmailVerificationToken,
     PasswordResetToken,
@@ -36,7 +38,6 @@ from app.features.users.schema import (
     TwoFactorVerifyRequest,
     UserAdminCreate,
     UserCreate,
-    UserRead,
     UserStatusUpdate,
     UserUpdate,
     VerifyEmailRequest,
@@ -580,8 +581,21 @@ def resend_verification(
 
 
 @router.get("/users/me")
-def get_me(current_user: Annotated[User, Depends(get_current_user)]) -> dict[str, object]:
-    return success_response(current_user)
+def get_me(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: DbSession,
+) -> dict[str, object]:
+    profile = jsonable_encoder(current_user)
+    profile.update(serialize_effective_access(db, current_user))
+    return success_response(profile)
+
+
+@router.get("/users/me/access")
+def get_my_access(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: DbSession,
+) -> dict[str, object]:
+    return success_response(serialize_effective_access(db, current_user))
 
 
 @router.patch("/users/me")
