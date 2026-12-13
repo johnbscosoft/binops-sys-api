@@ -17,6 +17,12 @@ from app.features.users.router import get_current_user,require_superuser
 router=APIRouter(prefix='/daily-jobs',tags=['daily jobs']);Db=Annotated[Session,Depends(get_db)];Current=Annotated[User,Depends(get_current_user)];Admin=Annotated[User,Depends(require_superuser)]
 class Payload(BaseModel): schedule_id:UUID;job_date:date
 class PickupUpdate(BaseModel): bags_issued:int=0; status:str; notes:str|None=None; before_photo:str|None=None; after_photo:str|None=None; collector_latitude:float; collector_longitude:float
+def next_job_sequence(db:Session,company_id):
+ sequence=0
+ for job_code, in db.query(DailyJob.job_code).filter_by(company_id=company_id).all():
+  try:sequence=max(sequence,int(job_code.rsplit('-',1)[-1]))
+  except (TypeError,ValueError):continue
+ return sequence
 def serial(x,db):
  return {'id':x.id,'job_code':x.job_code,'schedule_id':x.schedule_id,'job_date':x.job_date,'area_id':x.area_id,'route_id':x.route_id,'vehicle_id':x.vehicle_id,'driver_id':x.driver_id,'status':x.status,'todays_pickups_count':db.query(TodaysPickup).filter_by(daily_job_id=x.id).count(),'created_at':x.created_at}
 @router.get('')
@@ -29,7 +35,7 @@ def generate(p:Payload,user:Admin,db:Db):
  if p.job_date<s.start_date or (s.end_date and p.job_date>s.end_date):raise HTTPException(422,'Job date is outside the schedule date range')
  if p.job_date.strftime('%A') not in s.collection_days.split(','):raise HTTPException(422,'Job date is not one of the selected collection days')
  if db.query(DailyJob).filter_by(company_id=user.company_id,schedule_id=s.id,job_date=p.job_date).first():raise HTTPException(409,'A job already exists for this schedule and date')
- x=DailyJob(company_id=user.company_id,job_code=f'JOB-{p.job_date:%Y%m%d}-{db.query(DailyJob).filter_by(company_id=user.company_id).count()+1:03d}',schedule_id=s.id,area_id=s.area_id,route_id=s.route_id,job_date=p.job_date,vehicle_id=s.vehicle_id,driver_id=s.driver_id);db.add(x);db.flush()
+ x=DailyJob(company_id=user.company_id,job_code=f'JOB-{p.job_date:%Y%m%d}-{next_job_sequence(db,user.company_id)+1:03d}',schedule_id=s.id,area_id=s.area_id,route_id=s.route_id,job_date=p.job_date,vehicle_id=s.vehicle_id,driver_id=s.driver_id);db.add(x);db.flush()
  for index,c in enumerate(db.query(Customer).filter_by(company_id=user.company_id,collection_route_id=s.route_id,status='Active').order_by(Customer.id).all(),1):db.add(TodaysPickup(daily_job_id=x.id,customer_id=c.id,stop_order=index))
  db.commit();db.refresh(x);return success_response(serial(x,db),message='Daily job generated successfully')
 

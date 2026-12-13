@@ -150,7 +150,7 @@ def create_two_factor_challenge(
     *,
     allow_email: bool = True,
     allow_sms: bool = True,
-) -> tuple[TwoFactorChallenge, str | None]:
+) -> TwoFactorChallenge:
     now = now_utc()
     db.query(TwoFactorChallenge).filter(
         TwoFactorChallenge.user_id == user.id,
@@ -188,27 +188,24 @@ def create_two_factor_challenge(
     challenge.delivery_channels = ",".join(delivery.channels)
     db.commit()
     db.refresh(challenge)
-    return challenge, delivery.development_otp
+    return challenge
 
 
-def two_factor_response(
-    challenge: TwoFactorChallenge,
-    development_otp: str | None = None,
-) -> dict[str, object]:
+def two_factor_response(challenge: TwoFactorChallenge) -> dict[str, object]:
     now = now_utc()
+    channels = challenge.delivery_channels.split(",")
     return {
         "requires_two_factor": True,
         "challenge_id": challenge.id,
         "masked_email": mask_email(challenge.user.email),
-        "masked_phone": mask_phone(challenge.user.phone_number),
-        "delivery_channels": challenge.delivery_channels.split(","),
+        "masked_phone": mask_phone(challenge.user.phone_number) if "sms" in channels else None,
+        "delivery_channels": channels,
         "expires_in_seconds": max(0, int((challenge.expires_at - now).total_seconds())),
         "resend_available_in_seconds": max(
             0,
             settings.otp_resend_cooldown_seconds
             - int((now - challenge.last_sent_at).total_seconds()),
         ),
-        "development_otp": development_otp,
     }
 
 
@@ -287,7 +284,8 @@ def register_user(user_data: UserCreate, db: DbSession) -> dict[str, object]:
 
 @router.post("/auth/login")
 def login_user(login: LoginRequest, request: Request, db: DbSession) -> dict[str, object]:
-    user = db.query(User).filter(User.email == login.email, User.deleted_at.is_(None)).first()
+    identity = User.username == login.username if login.username else User.email == login.email
+    user = db.query(User).filter(identity, User.deleted_at.is_(None)).first()
     if not user or not verify_password(login.password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     if not user.is_active:
@@ -304,7 +302,7 @@ def login_user(login: LoginRequest, request: Request, db: DbSession) -> dict[str
             message="Login successful",
         )
 
-    challenge, development_otp = create_two_factor_challenge(
+    challenge = create_two_factor_challenge(
         db,
         user,
         allow_email=(
@@ -319,7 +317,7 @@ def login_user(login: LoginRequest, request: Request, db: DbSession) -> dict[str
         ),
     )
     return success_response(
-        two_factor_response(challenge, development_otp),
+        two_factor_response(challenge),
         message="Verification code sent",
     )
 
@@ -447,7 +445,7 @@ def resend_two_factor(
     db.commit()
     db.refresh(challenge)
     return success_response(
-        two_factor_response(challenge, delivery.development_otp),
+        two_factor_response(challenge),
         message="A new verification code was sent",
     )
 

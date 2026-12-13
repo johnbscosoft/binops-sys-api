@@ -67,11 +67,17 @@ def serialize(item: CollectionSchedule, db: Session) -> dict:
 
 
 def next_code(db: Session, company_id: UUID, prefix: str) -> str:
-    count = db.query(CollectionSchedule).filter(
+    sequence = 0
+    rows = db.query(CollectionSchedule.schedule_code).filter(
         CollectionSchedule.company_id == company_id,
         CollectionSchedule.schedule_code.like(f"{prefix}-%"),
-    ).count()
-    return f"{prefix}-{count + 1:04d}"
+    ).all()
+    for (schedule_code,) in rows:
+        try:
+            sequence = max(sequence, int(schedule_code.rsplit("-", 1)[-1]))
+        except (TypeError, ValueError):
+            continue
+    return f"{prefix}-{sequence + 1:04d}"
 
 
 def matching_dates(start: date, end: date, collection_days: set[str]) -> list[date]:
@@ -84,15 +90,34 @@ def matching_dates(start: date, end: date, collection_days: set[str]) -> list[da
     return dates
 
 
+def next_job_sequence(db: Session, company_id: UUID) -> int:
+    sequence = 0
+    for (job_code,) in db.query(DailyJob.job_code).filter_by(company_id=company_id).all():
+        try:
+            sequence = max(sequence, int(job_code.rsplit("-", 1)[-1]))
+        except (TypeError, ValueError):
+            continue
+    return sequence
+
+
+def route_customers(db: Session, company_id: UUID, route_id: UUID) -> list[Customer]:
+    return db.query(Customer).filter_by(
+        company_id=company_id,
+        collection_route_id=route_id,
+        status="Active",
+    ).order_by(Customer.id).all()
+
+
+def add_pickups(db: Session, job: DailyJob, customers: list[Customer]) -> None:
+    for index, customer in enumerate(customers, 1):
+        db.add(TodaysPickup(daily_job_id=job.id, customer_id=customer.id, stop_order=index))
+
+
 def generate_daily_jobs(db: Session, schedule: CollectionSchedule, company_id: UUID) -> int:
     selected_days = set(schedule.collection_days.split(","))
     dates = matching_dates(schedule.start_date, schedule.end_date, selected_days)
-    customers = db.query(Customer).filter_by(
-        company_id=company_id,
-        collection_route_id=schedule.route_id,
-        status="Active",
-    ).order_by(Customer.id).all()
-    sequence = db.query(DailyJob).filter_by(company_id=company_id).count()
+    customers = route_customers(db, company_id, schedule.route_id)
+    sequence = next_job_sequence(db, company_id)
     generated = 0
     for job_date in dates:
         exists = db.query(DailyJob).filter_by(
@@ -115,10 +140,47 @@ def generate_daily_jobs(db: Session, schedule: CollectionSchedule, company_id: U
         )
         db.add(job)
         db.flush()
-        for index, customer in enumerate(customers, 1):
-            db.add(TodaysPickup(daily_job_id=job.id, customer_id=customer.id, stop_order=index))
+        add_pickups(db, job, customers)
         generated += 1
     return generated
+
+
+def reconcile_daily_jobs(db: Session, schedule: CollectionSchedule, company_id: UUID) -> tuple[int, int, int]:
+    """Apply an edited schedule to untouched jobs without rewriting collection history."""
+    target_dates = set(matching_dates(
+        schedule.start_date,
+        schedule.end_date,
+        set(schedule.collection_days.split(",")),
+    ))
+    customers = route_customers(db, company_id, schedule.route_id)
+    jobs = db.query(DailyJob).filter_by(
+        company_id=company_id,
+        schedule_id=schedule.id,
+    ).all()
+    updated = 0
+    removed = 0
+    for job in jobs:
+        pickups = db.query(TodaysPickup).filter_by(daily_job_id=job.id).all()
+        if any(pickup.status != "Pending" for pickup in pickups):
+            continue
+        if job.job_date not in target_dates:
+            db.delete(job)
+            removed += 1
+            continue
+        route_changed = job.route_id != schedule.route_id
+        job.area_id = schedule.area_id
+        job.route_id = schedule.route_id
+        job.vehicle_id = schedule.vehicle_id
+        job.driver_id = schedule.driver_id
+        if route_changed:
+            for pickup in pickups:
+                db.delete(pickup)
+            db.flush()
+            add_pickups(db, job, customers)
+        updated += 1
+    db.flush()
+    generated = generate_daily_jobs(db, schedule, company_id)
+    return generated, updated, removed
 
 
 @router.get("")
@@ -188,6 +250,60 @@ def create(payload: Payload, user: Admin, db: Db):
     return success_response(
         serialize(schedule, db),
         message=f"Schedule created with {generated} daily job(s)",
+    )
+
+
+@router.put("/{item_id}")
+def update(item_id: UUID, payload: Payload, user: Admin, db: Db):
+    schedule = db.query(CollectionSchedule).filter(
+        CollectionSchedule.id == item_id,
+        CollectionSchedule.company_id == user.company_id,
+        CollectionSchedule.status != TEMPLATE_STATUS,
+    ).first()
+    if not schedule:
+        raise HTTPException(404, "Schedule not found")
+    route = db.query(CollectionRoute).filter_by(
+        id=payload.route_id,
+        company_id=user.company_id,
+        area_id=payload.area_id,
+    ).first()
+    if not route:
+        raise HTTPException(422, "Select a route belonging to the selected area")
+    if not matching_dates(payload.start_date, payload.end_date, set(payload.collection_days)):
+        raise HTTPException(422, "The selected date range does not contain any selected collection days")
+
+    schedule.area_id = payload.area_id
+    schedule.route_id = payload.route_id
+    schedule.collection_days = ",".join(payload.collection_days)
+    schedule.start_date = payload.start_date
+    schedule.end_date = payload.end_date
+    schedule.vehicle_id = payload.vehicle_id
+    schedule.driver_id = payload.driver_id
+    schedule.status = payload.status
+    generated, updated, removed = reconcile_daily_jobs(db, schedule, user.company_id)
+
+    if payload.save_as_template:
+        db.add(CollectionSchedule(
+            company_id=user.company_id,
+            schedule_code=next_code(db, user.company_id, "TPL"),
+            area_id=payload.area_id,
+            route_id=payload.route_id,
+            collection_days=",".join(payload.collection_days),
+            start_date=payload.start_date,
+            end_date=payload.end_date,
+            vehicle_id=payload.vehicle_id,
+            driver_id=payload.driver_id,
+            status=TEMPLATE_STATUS,
+        ))
+
+    db.commit()
+    db.refresh(schedule)
+    return success_response(
+        serialize(schedule, db),
+        message=(
+            f"Schedule updated: {generated} job(s) created, "
+            f"{updated} untouched job(s) updated, and {removed} obsolete job(s) removed"
+        ),
     )
 
 

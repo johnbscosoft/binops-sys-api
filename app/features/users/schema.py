@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class RoleCreate(BaseModel):
@@ -76,8 +76,16 @@ class UserRead(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    username: str | None = Field(default=None, max_length=80)
+    email: EmailStr | None = None
     password: str
+
+    @model_validator(mode="after")
+    def validate_identifier(self):
+        self.username = self.username.strip() if self.username else None
+        if bool(self.username) == bool(self.email):
+            raise ValueError("Provide either a username or an email address")
+        return self
 
 
 class TwoFactorVerifyRequest(BaseModel):

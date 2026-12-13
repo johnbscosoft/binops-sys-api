@@ -50,10 +50,6 @@ class Settings(BaseModel):
     otp_resend_cooldown_seconds: int = int(
         os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60")
     )
-    otp_development_mode: bool = os.getenv(
-        "OTP_DEVELOPMENT_MODE",
-        "true" if os.getenv("ENVIRONMENT", "development").lower() != "production" else "false",
-    ).lower() == "true"
 
     smtp_host: str | None = os.getenv("SMTP_HOST")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
@@ -63,13 +59,20 @@ class Settings(BaseModel):
     smtp_use_tls: bool = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
     smtp_use_ssl: bool = os.getenv("SMTP_USE_SSL", "false").lower() == "true"
 
-    twilio_account_sid: str | None = os.getenv("TWILIO_ACCOUNT_SID")
-    twilio_auth_token: str | None = os.getenv("TWILIO_AUTH_TOKEN")
-    twilio_from_number: str | None = os.getenv("TWILIO_FROM_NUMBER")
     sms_default_country_code: str = os.getenv("SMS_DEFAULT_COUNTRY_CODE", "+256")
+
+    pahappa_sms_endpoint: str = os.getenv("PAHAPPA_SMS_ENDPOINT", "https://comms.egosms.co/api/v1/json/")
+    pahappa_sms_username: str | None = os.getenv("PAHAPPA_SMS_USERNAME")
+    pahappa_sms_api_key: str | None = os.getenv("PAHAPPA_SMS_API_KEY")
+    pahappa_sms_sender_id: str | None = os.getenv("PAHAPPA_SMS_SENDER_ID", "binops")
+    pahappa_sms_priority: int = int(os.getenv("PAHAPPA_SMS_PRIORITY", "1"))
 
 
 @lru_cache
 def get_settings() -> Settings:
     # Cache settings so every import uses the same config instance.
     return Settings()
+
+
+ 
+# 3ka7RZvHZS

@@ -60,8 +60,10 @@ CORS_ORIGINS=https://erisa.binopsug.com
 JWT_SECRET_KEY=REPLACE_WITH_A_LONG_RANDOM_SECRET
 ```
 
-Retain the remaining OTP, SMTP, Twilio, token-expiry, and authentication values
-from `deploy/api.env.example`. Never commit `deploy/api.env`.
+Retain the remaining OTP, SMTP, Pahappa SMS, token-expiry, and authentication
+values from `deploy/api.env.example`. Login OTPs sent by SMS use
+`PAHAPPA_SMS_USERNAME`, `PAHAPPA_SMS_API_KEY`, and `PAHAPPA_SMS_SENDER_ID`.
+Never commit `deploy/api.env`.
 
 ## Shared Docker network
 

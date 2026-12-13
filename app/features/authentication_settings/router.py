@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.database import get_db
 from app.features.authentication_settings.models import AuthenticationSettings
 from app.features.authentication_settings.schema import AuthenticationSettingsUpdate
+from app.features.sms_alerts.service import sms_delivery_configured
 from app.features.users.model import User
 from app.features.users.router import get_current_user, require_superuser
 
@@ -46,12 +47,7 @@ def settings_response(settings: AuthenticationSettings) -> dict[str, object]:
         "email_delivery_configured": bool(
             app_settings.smtp_host and app_settings.smtp_from_email
         ),
-        "sms_delivery_configured": bool(
-            app_settings.twilio_account_sid
-            and app_settings.twilio_auth_token
-            and app_settings.twilio_from_number
-        ),
-        "development_mode": app_settings.otp_development_mode,
+        "sms_delivery_configured": sms_delivery_configured(),
         "updated_at": settings.updated_at,
     }
 
